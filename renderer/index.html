@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>YT & TT Downloader</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="titlebar"></div>
+
+  <div class="app">
+    <!-- Header -->
+    <div class="header">
+      <div class="logo">
+        <span class="logo-yt">YT</span>
+        <span class="logo-sep">&</span>
+        <span class="logo-tt">TT</span>
+      </div>
+      <p class="subtitle">YouTube & TikTok Downloader</p>
+    </div>
+
+    <!-- Deps warning -->
+    <div id="deps-warning" class="deps-warning hidden">
+      <span class="warn-icon">⚠️</span>
+      <span id="deps-message"></span>
+      <a href="#" id="deps-link" class="deps-link">Install guide</a>
+    </div>
+
+    <!-- Main card -->
+    <div class="card">
+      <!-- URL Input -->
+      <div class="input-row">
+        <div class="input-wrap">
+          <span class="input-icon" id="platform-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+              <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+            </svg>
+          </span>
+          <input
+            type="text"
+            id="url-input"
+            class="url-input"
+            placeholder="Paste YouTube or TikTok link..."
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <button id="clear-btn" class="clear-btn hidden" title="Clear">✕</button>
+        </div>
+      </div>
+
+      <!-- Format toggle + Download button -->
+      <div class="action-row">
+        <div class="format-toggle" role="group" aria-label="Output format">
+          <button id="btn-mp4" class="fmt-btn active" data-fmt="mp4">
+            <span class="fmt-icon">🎬</span> MP4
+          </button>
+          <button id="btn-mp3" class="fmt-btn" data-fmt="mp3">
+            <span class="fmt-icon">🎵</span> MP3
+          </button>
+        </div>
+
+        <button id="download-btn" class="download-btn" disabled>
+          <span id="btn-label">Download</span>
+        </button>
+      </div>
+
+      <!-- Progress -->
+      <div id="progress-wrap" class="progress-wrap hidden">
+        <div class="progress-bar-bg">
+          <div id="progress-bar" class="progress-bar" style="width:0%"></div>
+        </div>
+        <p id="progress-text" class="progress-text">Starting…</p>
+      </div>
+
+      <!-- Result -->
+      <div id="result" class="result hidden"></div>
+    </div>
+
+    <!-- Output folder row -->
+    <div class="folder-row">
+      <span class="folder-label">Save to:</span>
+      <span id="output-dir" class="folder-path">~/Downloads</span>
+      <button id="change-dir-btn" class="change-dir-btn">Change</button>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
