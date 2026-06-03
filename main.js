@@ -1,19 +1,21 @@
 const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
 const path = require('path');
-const { spawn } = require('child_process');
+const { spawn, execSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
+const { buildArgs } = require('./lib/utils');
 
 let mainWindow;
 
 function createWindow() {
   mainWindow = new BrowserWindow({
-    width: 680,
-    height: 480,
-    minWidth: 560,
-    minHeight: 420,
+    width: 720,
+    height: 520,
+    minWidth: 600,
+    minHeight: 460,
     titleBarStyle: 'hiddenInset',
-    backgroundColor: '#0f0f0f',
+    backgroundColor: '#0a0a0f',
+    vibrancy: 'under-window',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -25,39 +27,126 @@ function createWindow() {
 }
 
 app.whenReady().then(createWindow);
+app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 
-app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit();
-});
+// ── Dependency resolution ──────────────────────────────────────────────────
 
-app.on('activate', () => {
-  if (BrowserWindow.getAllWindows().length === 0) createWindow();
-});
+const BREW = '/opt/homebrew/bin/brew';
 
-// Resolve yt-dlp binary (bundled or system)
-function getYtDlpPath() {
+function getBinPath(name) {
   const candidates = [
-    '/opt/homebrew/bin/yt-dlp',
-    '/usr/local/bin/yt-dlp',
-    '/usr/bin/yt-dlp',
+    `/opt/homebrew/bin/${name}`,
+    `/usr/local/bin/${name}`,
+    `/usr/bin/${name}`,
   ];
   for (const p of candidates) {
     if (fs.existsSync(p)) return p;
   }
-  return 'yt-dlp'; // fallback to PATH
+  try {
+    const result = execSync(`which ${name} 2>/dev/null`, { encoding: 'utf8' }).trim();
+    if (result) return result;
+  } catch (_) {}
+  return name;
 }
 
-function getFfmpegPath() {
-  const candidates = [
-    '/opt/homebrew/bin/ffmpeg',
-    '/usr/local/bin/ffmpeg',
-    '/usr/bin/ffmpeg',
-  ];
-  for (const p of candidates) {
-    if (fs.existsSync(p)) return p;
+function isInstalled(name) {
+  try {
+    execSync(`${getBinPath(name)} --version 2>/dev/null`, { encoding: 'utf8' });
+    return true;
+  } catch (_) {
+    return false;
   }
-  return 'ffmpeg';
 }
+
+ipcMain.handle('check-deps', async () => {
+  return {
+    hasYtDlp: isInstalled('yt-dlp'),
+    hasFfmpeg: isInstalled('ffmpeg'),
+    hasBrew: fs.existsSync(BREW),
+  };
+});
+
+ipcMain.handle('install-deps', async (event, { packages }) => {
+  const send = (data) => mainWindow.webContents.send('install-progress', data);
+
+  if (!fs.existsSync(BREW)) {
+    return { success: false, error: 'Homebrew not found. Install from https://brew.sh then restart.' };
+  }
+
+  return new Promise((resolve) => {
+    send({ type: 'start', message: `Installing ${packages.join(', ')} via Homebrew…` });
+
+    const proc = spawn(BREW, ['install', ...packages], {
+      env: { ...process.env, PATH: '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin' },
+    });
+
+    proc.stdout.on('data', (d) => {
+      const lines = d.toString().split('\n').filter(Boolean);
+      for (const line of lines) send({ type: 'log', message: line });
+    });
+
+    proc.stderr.on('data', (d) => {
+      const lines = d.toString().split('\n').filter(Boolean);
+      for (const line of lines) send({ type: 'log', message: line });
+    });
+
+    proc.on('close', (code) => {
+      if (code === 0) {
+        send({ type: 'done', message: 'Installation complete!' });
+        resolve({ success: true });
+      } else {
+        resolve({ success: false, error: `brew exited with code ${code}` });
+      }
+    });
+
+    proc.on('error', (err) => resolve({ success: false, error: err.message }));
+  });
+});
+
+// ── Download ───────────────────────────────────────────────────────────────
+
+ipcMain.handle('download', async (event, { url, format, outputDir }) => {
+  const ytDlp = getBinPath('yt-dlp');
+  const ffmpeg = getBinPath('ffmpeg');
+  const dir = outputDir || path.join(os.homedir(), 'Downloads');
+
+  const send = (data) => mainWindow.webContents.send('download-progress', data);
+
+  return new Promise((resolve) => {
+    const args = buildArgs({ url, format, outputDir: dir, ffmpegDir: path.dirname(ffmpeg) });
+
+    const proc = spawn(ytDlp, args, {
+      env: { ...process.env, PATH: '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin' },
+    });
+
+    let lastLine = '';
+
+    proc.stdout.on('data', (d) => {
+      const lines = d.toString().split('\n').filter(Boolean);
+      for (const line of lines) {
+        lastLine = line;
+        const match = line.match(/(\d+\.?\d*)%/);
+        if (match) {
+          send({ type: 'progress', percent: parseFloat(match[1]), line });
+        } else {
+          send({ type: 'info', line });
+        }
+      }
+    });
+
+    proc.stderr.on('data', (d) => send({ type: 'error', line: d.toString() }));
+
+    proc.on('close', (code) => {
+      if (code === 0) resolve({ success: true, dir });
+      else resolve({ success: false, error: lastLine || 'Download failed.' });
+    });
+
+    proc.on('error', (err) => resolve({ success: false, error: `Could not start yt-dlp: ${err.message}` }));
+  });
+});
+
+// ── Misc ───────────────────────────────────────────────────────────────────
 
 ipcMain.handle('select-output-dir', async () => {
   const result = await dialog.showOpenDialog(mainWindow, {
@@ -67,97 +156,6 @@ ipcMain.handle('select-output-dir', async () => {
   return result.canceled ? null : result.filePaths[0];
 });
 
-ipcMain.handle('get-default-dir', () => {
-  return path.join(os.homedir(), 'Downloads');
-});
-
-ipcMain.handle('download', async (event, { url, format, outputDir }) => {
-  const ytDlp = getYtDlpPath();
-  const ffmpeg = getFfmpegPath();
-  const dir = outputDir || path.join(os.homedir(), 'Downloads');
-
-  const sendProgress = (data) => {
-    mainWindow.webContents.send('download-progress', data);
-  };
-
-  return new Promise((resolve) => {
-    let args;
-
-    if (format === 'mp3') {
-      args = [
-        url,
-        '--ffmpeg-location', path.dirname(ffmpeg),
-        '-x',
-        '--audio-format', 'mp3',
-        '--audio-quality', '0',
-        '-o', path.join(dir, '%(title)s.%(ext)s'),
-        '--no-playlist',
-        '--newline',
-      ];
-    } else {
-      // mp4: best video up to 4K + best audio, merged to mp4
-      args = [
-        url,
-        '--ffmpeg-location', path.dirname(ffmpeg),
-        '-f', 'bestvideo[height<=2160][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=2160]+bestaudio/best[height<=2160]/best',
-        '--merge-output-format', 'mp4',
-        '-o', path.join(dir, '%(title)s.%(ext)s'),
-        '--no-playlist',
-        '--newline',
-      ];
-    }
-
-    const proc = spawn(ytDlp, args);
-    let lastLine = '';
-
-    proc.stdout.on('data', (data) => {
-      const text = data.toString();
-      const lines = text.split('\n').filter(Boolean);
-      for (const line of lines) {
-        lastLine = line;
-        // Parse download percentage
-        const match = line.match(/(\d+\.?\d*)%/);
-        if (match) {
-          sendProgress({ type: 'progress', percent: parseFloat(match[1]), line });
-        } else {
-          sendProgress({ type: 'info', line });
-        }
-      }
-    });
-
-    proc.stderr.on('data', (data) => {
-      sendProgress({ type: 'error', line: data.toString() });
-    });
-
-    proc.on('close', (code) => {
-      if (code === 0) {
-        resolve({ success: true, dir });
-      } else {
-        resolve({ success: false, error: lastLine || 'Download failed.' });
-      }
-    });
-
-    proc.on('error', (err) => {
-      resolve({ success: false, error: `Could not start yt-dlp: ${err.message}` });
-    });
-  });
-});
-
-ipcMain.on('open-folder', (event, dir) => {
-  shell.openPath(dir);
-});
-
-ipcMain.handle('check-deps', async () => {
-  const ytDlp = getYtDlpPath();
-  const ffmpeg = getFfmpegPath();
-
-  const check = (bin) =>
-    new Promise((resolve) => {
-      const proc = spawn(bin, ['--version']);
-      proc.on('close', (code) => resolve(code === 0));
-      proc.on('error', () => resolve(false));
-    });
-
-  const [hasYtDlp, hasFfmpeg] = await Promise.all([check(ytDlp), check(ffmpeg)]);
-  return { hasYtDlp, hasFfmpeg };
-});
+ipcMain.handle('get-default-dir', () => path.join(os.homedir(), 'Downloads'));
+ipcMain.handle('get-home-dir', () => os.homedir());
+ipcMain.on('open-folder', (_, dir) => shell.openPath(dir));
